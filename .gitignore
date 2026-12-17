@@ -1,0 +1,29 @@
+# Directorios locales de Terraform
+**/.terraform/*
+
+# Archivos de estado de Terraform (contienen secretos en texto plano)
+*.tfstate
+*.tfstate.*
+terraform.tfstate.backup
+
+# Archivos de bloqueo de estado y logs de fallos
+crash.log
+crash.*.log
+*-debug.log
+terraform-debug.log
+
+# Archivos con posibles secretos locales
+*.auto.tfvars
+*.auto.tfvars.json
+secret.tfvars
+credentials
+.aws/
+
+# Archivos de planes binarios (se entregan las salidas en texto plano si se solicitan, no el binario con secretos)
+*.tfplan
+
+# Archivos temporales del sistema operativo o IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

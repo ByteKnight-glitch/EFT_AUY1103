@@ -1,0 +1,44 @@
+#!/bin/bash
+set -euxo pipefail
+export DEBIAN_FRONTEND=noninteractive
+
+apt-get update -y
+apt-get install -y curl
+
+mkdir -p /etc/app-metadata
+cat >/etc/app-metadata/info.json <<'JSON'
+${metadata_json}
+JSON
+
+%{ if role == "static" ~}
+apt-get install -y apache2
+cat >/var/www/html/index.html <<'HTML'
+<!doctype html>
+<html lang="es">
+  <head><meta charset="utf-8"><title>Sitio estático - ${environment}</title></head>
+  <body>
+    <h1>Sitio estático - Integrantes: ${owner}</h1>
+    <p>Ambiente: <strong>${environment}</strong> | Tipo de instancia: ${instance_type}</p>
+    <p>Zonas de disponibilidad: ${azs}</p>
+  </body>
+</html>
+HTML
+systemctl enable --now apache2
+%{ else ~}
+apt-get install -y docker.io
+systemctl enable --now docker
+mkdir -p /opt/backend
+cat >/opt/backend/index.html <<'HTML'
+<!doctype html>
+<html lang="es">
+  <head><meta charset="utf-8"><title>Backend ${backend_id} - ${environment}</title></head>
+  <body>
+    <h1>Backend ${backend_id} - Ambiente ${environment}</h1>
+    <p>Integrantes: ${owner}</p>
+    <p>Contenedor Docker nginx:alpine en instancia ${instance_type} (Zonas: ${azs}).</p>
+  </body>
+</html>
+HTML
+docker run -d --restart unless-stopped --name backend-web -p 80:80 \
+  -v /opt/backend/index.html:/usr/share/nginx/html/index.html:ro nginx:alpine
+%{ endif ~}
