@@ -15,12 +15,12 @@ resource "random_password" "db" {
 }
 
 # Recurso condicional con count (IE 5.2.2 y IE 5.5.2):
-# Solo se crea el grupo de logs de auditoría cuando el ambiente es prod.
-resource "aws_cloudwatch_log_group" "prod_audit" {
-  count             = local.is_prod ? 1 : 0
+# Se crea el grupo de logs de auditoría cuando el ambiente lo habilita (staging y prod).
+resource "aws_cloudwatch_log_group" "audit" {
+  count             = local.enable_audit_logs ? 1 : 0
   name              = format("/aws/%s/auditoria", local.base_name)
   retention_in_days = lookup(local.environment_config, "backup_retention", 7)
-  tags              = merge(local.common_tags, { Component = "prod-audit" })
+  tags              = merge(local.common_tags, { Component = "audit-logs" })
 }
 
 module "vpc" {
@@ -34,8 +34,8 @@ module "vpc" {
   public_subnets  = local.public_subnets
   private_subnets = local.private_subnets
 
-  # NAT Gateway: No en dev/qa, Sí (uno solo) en prod usando condición sobre local.is_prod
-  enable_nat_gateway   = local.is_prod
+  # NAT Gateway: No en dev/qa, Sí (uno solo) en staging/prod usando local.enable_nat_gateway
+  enable_nat_gateway   = local.enable_nat_gateway
   single_nat_gateway   = true
   enable_dns_hostnames = true
   enable_dns_support   = true
@@ -48,86 +48,52 @@ module "vpc" {
 # En dev/qa (donde no hay NAT Gateway), agrega ruta hacia el Internet Gateway en la tabla de subredes de datos
 # para que RDS (con publicly_accessible = true) sea alcanzable desde DBeaver en el PC del estudiante.
 resource "aws_route" "rds_public_access" {
-  count                  = !local.is_prod && var.crear_subred_datos ? 1 : 0
+  count                  = !local.enable_nat_gateway && var.crear_subred_datos ? 1 : 0
   route_table_id         = module.vpc.private_route_table_ids[0]
   destination_cidr_block = "0.0.0.0/0"
   gateway_id             = module.vpc.igw_id
 }
 
-resource "aws_security_group" "static" {
+module "sg_static" {
+  source = "./modules/security-group"
+
   name        = format("%s-static-sg", local.base_name)
   description = "Acceso HTTP al sitio desde su ALB y administracion condicional por ambiente"
   vpc_id      = module.vpc.vpc_id
 
-  ingress {
-    description     = "HTTP desde ALB static"
-    from_port       = 80
-    to_port         = 80
-    protocol        = "tcp"
-    security_groups = [module.alb_static.security_group_id]
-  }
-
-  dynamic "ingress" {
-    for_each = {
-      for rule_name, rule in local.ec2_security_rules :
-      rule_name => rule if contains(rule.environments, local.normalized_environment)
-    }
-    content {
-      description = ingress.value.description
-      from_port   = ingress.value.port
-      to_port     = ingress.value.port
-      protocol    = "tcp"
-      cidr_blocks = [ingress.value.cidr]
+  ingress_sg_rules = {
+    alb_http = {
+      description              = "HTTP desde ALB static"
+      from_port                = 80
+      to_port                  = 80
+      protocol                 = "tcp"
+      source_security_group_id = module.alb_static.security_group_id
     }
   }
 
-  egress {
-    description = "Salida a Internet"
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  tags = merge(local.common_tags, { Name = format("%s-static-sg", local.base_name) })
+  ingress_cidr_rules = local.ec2_cidr_ingress_rules
+  tags               = local.common_tags
 }
 
-resource "aws_security_group" "backends" {
+module "sg_backends" {
+  source = "./modules/security-group"
+
   name        = format("%s-backends-sg", local.base_name)
   description = "Acceso HTTP a backends desde su ALB y administracion condicional por ambiente"
   vpc_id      = module.vpc.vpc_id
 
-  ingress {
-    description     = "HTTP desde ALB backend"
-    from_port       = 80
-    to_port         = 80
-    protocol        = "tcp"
-    security_groups = [module.alb_backend.security_group_id]
-  }
-
-  dynamic "ingress" {
-    for_each = {
-      for rule_name, rule in local.ec2_security_rules :
-      rule_name => rule if contains(rule.environments, local.normalized_environment)
-    }
-    content {
-      description = ingress.value.description
-      from_port   = ingress.value.port
-      to_port     = ingress.value.port
-      protocol    = "tcp"
-      cidr_blocks = [ingress.value.cidr]
+  ingress_sg_rules = {
+    alb_http = {
+      description              = "HTTP desde ALB backend"
+      from_port                = 80
+      to_port                  = 80
+      protocol                 = "tcp"
+      source_security_group_id = module.alb_backend.security_group_id
     }
   }
 
-  egress {
-    description = "Salida para instalar Docker y ejecutar contenedores"
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  tags = merge(local.common_tags, { Name = format("%s-backends-sg", local.base_name) })
+  ingress_cidr_rules = local.ec2_cidr_ingress_rules
+  tags               = local.common_tags
 }
 
 resource "aws_db_subnet_group" "rds" {
@@ -136,49 +102,32 @@ resource "aws_db_subnet_group" "rds" {
   tags       = local.common_tags
 }
 
-resource "aws_security_group" "rds" {
+module "sg_rds" {
+  source = "./modules/security-group"
+
   name        = format("%s-rds-sg", local.base_name)
-  description = "Acceso a RDS desde servidores y equipo"
+  description = "Acceso a RDS desde servidores y equipo segun politica del ambiente"
   vpc_id      = module.vpc.vpc_id
 
-  dynamic "ingress" {
-    for_each = {
-      servers = {
-        description     = "MySQL desde servidores backend"
-        cidr_blocks     = []
-        security_groups = [aws_security_group.backends.id]
-      }
-      workstation = {
-        description     = "MySQL desde la IP publica del estudiante"
-        cidr_blocks     = ["${local.student_ip}/32"]
-        security_groups = []
-      }
-    }
-    content {
-      description     = ingress.value.description
-      from_port       = 3306
-      to_port         = 3306
-      protocol        = "tcp"
-      cidr_blocks     = ingress.value.cidr_blocks
-      security_groups = ingress.value.security_groups
+  ingress_sg_rules = {
+    servers = {
+      description              = "MySQL desde servidores backend"
+      from_port                = 3306
+      to_port                  = 3306
+      protocol                 = "tcp"
+      source_security_group_id = module.sg_backends.id
     }
   }
 
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  tags = merge(local.common_tags, { Name = format("%s-rds-sg", local.base_name) })
+  ingress_cidr_rules = local.rds_cidr_ingress_rules
+  tags               = local.common_tags
 }
 
 resource "aws_db_instance" "main" {
   identifier             = format("%s-db", local.base_name)
   engine                 = "mysql"
   engine_version         = "8.0"
-  instance_class         = var.db_instance_class
+  instance_class         = local.db_instance_class
   allocated_storage      = local.rds_allocated_storage
   storage_type           = "gp3"
   db_name                = var.db_name
@@ -186,24 +135,24 @@ resource "aws_db_instance" "main" {
   password               = random_password.db.result
   port                   = 3306
   db_subnet_group_name   = aws_db_subnet_group.rds.name
-  vpc_security_group_ids = [aws_security_group.rds.id]
-  publicly_accessible    = true
+  vpc_security_group_ids = [module.sg_rds.id]
+  publicly_accessible    = local.security_policy.rds_publicly_accessible
 
   # Soporte para restaurar desde un snapshot en el ciclo de persistencia (IE 5.4.2)
   snapshot_identifier = var.snapshot_restauracion
 
-  # RDS Multi-AZ con operador ternario (No en dev/qa, Sí en prod)
-  multi_az = local.is_prod ? true : false
+  # RDS Multi-AZ parametrizado por ambiente
+  multi_az = local.rds_multi_az
 
-  # Retención de backups RDS (días) con lookup() en el mapa de configuración (1 en dev, 3 en qa, 7 en prod)
+  # Retención de backups RDS (días) con lookup() en el mapa de configuración
   backup_retention_period = lookup(local.environment_config, "backup_retention", 1)
 
   # skip_final_snapshot calculado con condición compuesta (||, !)
-  skip_final_snapshot       = !(local.is_prod || local.normalized_environment == "qa" || var.conservar_datos)
-  final_snapshot_identifier = !(local.is_prod || local.normalized_environment == "qa" || var.conservar_datos) ? null : format("%s-rds-final", local.base_name)
+  skip_final_snapshot       = local.rds_skip_final_snapshot
+  final_snapshot_identifier = local.rds_skip_final_snapshot ? null : format("%s-rds-final", local.base_name)
 
-  # deletion_protection de RDS con operador ternario (false en dev/qa, true en prod)
-  deletion_protection = local.is_prod ? true : false
+  # deletion_protection de RDS parametrizado por ambiente
+  deletion_protection = local.rds_deletion_protection
 
   apply_immediately = true
   tags              = local.common_tags
@@ -235,7 +184,7 @@ module "static_site" {
   instance_type        = local.instance_type
   key_name             = var.key_name
   subnet_id            = module.vpc.public_subnets[0]
-  security_group_ids   = [aws_security_group.static.id]
+  security_group_ids   = [module.sg_static.id]
   iam_instance_profile = var.iam_instance_profile
   user_data = templatefile(local.user_data_template, {
     role          = "static"
@@ -263,7 +212,7 @@ module "backends" {
   instance_type        = local.instance_type
   key_name             = var.key_name
   subnet_id            = local.backend_subnet_by_instance[each.key]
-  security_group_ids   = [aws_security_group.backends.id]
+  security_group_ids   = [module.sg_backends.id]
   iam_instance_profile = var.iam_instance_profile
   user_data = templatefile(local.user_data_template, {
     role          = "backend"
@@ -291,7 +240,7 @@ module "alb_static" {
   targets       = { static = module.static_site.id }
   allowed_cidr  = "0.0.0.0/0"
   target_port   = 80
-  ingress_rules = var.alb_ingress_rules
+  ingress_rules = local.effective_alb_ingress_rules
   tags          = merge(local.common_tags, { Component = "static-alb" })
 }
 
@@ -304,6 +253,61 @@ module "alb_backend" {
   targets       = { for key, instance in module.backends : key => instance.id }
   allowed_cidr  = "0.0.0.0/0"
   target_port   = 80
-  ingress_rules = var.alb_ingress_rules
+  ingress_rules = local.effective_alb_ingress_rules
   tags          = merge(local.common_tags, { Component = "backend-alb" })
+}
+
+# Nuevos objetos incorporados (Ítem I): Bucket S3 de assets con versionado, cifrado y bloqueo público + parámetros SSM
+resource "random_id" "bucket_suffix" {
+  byte_length = 4
+}
+
+resource "aws_s3_bucket" "app_assets" {
+  bucket        = format("%s-assets-%s", local.base_name, random_id.bucket_suffix.hex)
+  force_destroy = !local.is_prod
+  tags          = merge(local.common_tags, { Component = "app-assets" })
+}
+
+resource "aws_s3_bucket_versioning" "app_assets" {
+  bucket = aws_s3_bucket.app_assets.id
+
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "app_assets" {
+  bucket = aws_s3_bucket.app_assets.id
+
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "app_assets" {
+  bucket = aws_s3_bucket.app_assets.id
+
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_ssm_parameter" "app_config" {
+  for_each = {
+    environment       = local.environment_upper
+    region            = local.selected_region
+    instance_type     = local.instance_type
+    db_instance_class = local.db_instance_class
+    static_alb_dns    = module.alb_static.dns_name
+    backend_alb_dns   = module.alb_backend.dns_name
+    assets_bucket     = aws_s3_bucket.app_assets.id
+  }
+
+  name  = format("/%s/%s", local.base_name, each.key)
+  type  = "String"
+  value = each.value
+  tags  = merge(local.common_tags, { Component = "app-config" })
 }

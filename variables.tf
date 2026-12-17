@@ -1,11 +1,30 @@
 variable "region" {
   type        = string
-  description = "Región AWS donde se desplegará la solución."
-  default     = "us-east-1"
+  description = "Región AWS opcional (por defecto se determina según el ambiente mediante region_by_environment)."
+  default     = null
+  nullable    = true
 
   validation {
-    condition     = can(regex("^[a-z]{2}-[a-z]+-[0-9]+$", trimspace(var.region)))
+    condition     = var.region == null ? true : can(regex("^[a-z]{2}-[a-z]+-[0-9]+$", trimspace(var.region)))
     error_message = "La región debe tener un formato válido de AWS (por ejemplo, us-east-1)."
+  }
+}
+
+variable "region_by_environment" {
+  type        = map(string)
+  description = "Mapa de región AWS por ambiente de despliegue."
+  default = {
+    dev     = "us-east-1"
+    qa      = "us-east-1"
+    staging = "us-east-1"
+    prod    = "us-east-1"
+  }
+
+  validation {
+    condition = alltrue([
+      for reg in values(var.region_by_environment) : can(regex("^[a-z]{2}-[a-z]+-[0-9]+$", trimspace(reg)))
+    ])
+    error_message = "Todas las regiones en region_by_environment deben tener un formato válido de AWS (ej. us-east-1)."
   }
 }
 
@@ -61,12 +80,12 @@ variable "proyecto" {
 
 variable "environment" {
   type        = string
-  description = "Ambiente de despliegue (dev, qa o prod)."
+  description = "Ambiente de despliegue (dev, qa, staging o prod)."
   default     = "dev"
 
   validation {
-    condition     = contains(["dev", "qa", "prod"], lower(trimspace(var.environment)))
-    error_message = "environment debe ser dev, qa o prod."
+    condition     = contains(["dev", "qa", "staging", "prod"], lower(trimspace(var.environment)))
+    error_message = "environment debe ser dev, qa, staging o prod."
   }
 }
 
@@ -108,6 +127,24 @@ variable "instance_type" {
   nullable    = true
 }
 
+variable "instance_types_by_environment" {
+  type        = map(string)
+  description = "Mapa de tipos de instancia EC2 parametrizados por ambiente."
+  default = {
+    dev     = "t3.micro"
+    qa      = "t3.micro"
+    staging = "t3.small"
+    prod    = "t3.small"
+  }
+
+  validation {
+    condition = alltrue([
+      for itype in values(var.instance_types_by_environment) : can(regex("^[a-z][0-9][a-z0-9]*\\.[a-z0-9]+$", trimspace(itype)))
+    ])
+    error_message = "Cada tipo de instancia EC2 debe tener un formato válido (por ejemplo, t3.micro o t3.small)."
+  }
+}
+
 variable "backend_count" {
   type        = number
   description = "Cantidad opcional de backends EC2 (por defecto se determina por ambiente con lookup)."
@@ -146,8 +183,27 @@ variable "key_name" {
 
 variable "db_instance_class" {
   type        = string
-  description = "Clase de instancia RDS."
-  default     = "db.t3.micro"
+  description = "Clase de instancia RDS opcional (por defecto se determina por ambiente con db_instance_classes_by_environment)."
+  default     = null
+  nullable    = true
+}
+
+variable "db_instance_classes_by_environment" {
+  type        = map(string)
+  description = "Mapa de clases de instancia RDS parametrizadas por ambiente."
+  default = {
+    dev     = "db.t3.micro"
+    qa      = "db.t3.micro"
+    staging = "db.t3.micro"
+    prod    = "db.t3.small"
+  }
+
+  validation {
+    condition = alltrue([
+      for db_class in values(var.db_instance_classes_by_environment) : can(regex("^db\\.[a-z][0-9][a-z0-9]*\\.[a-z0-9]+$", trimspace(db_class)))
+    ])
+    error_message = "Cada clase de instancia RDS debe tener un formato válido (por ejemplo, db.t3.micro)."
+  }
 }
 
 variable "db_allocated_storage" {
@@ -188,8 +244,44 @@ variable "server_ingress_rules" {
     description  = string
     port         = number
     cidr         = string
-    environments = optional(list(string), ["dev", "qa", "prod"])
+    environments = optional(list(string), ["dev", "qa", "staging", "prod"])
   }))
   description = "Reglas de entrada adicionales de los servidores filtradas por ambiente."
   default     = {}
+}
+
+variable "security_policies_by_environment" {
+  type = map(object({
+    allow_ssh_admin            = bool
+    allow_rds_from_workstation = bool
+    rds_publicly_accessible    = bool
+    alb_allowed_cidrs          = list(string)
+  }))
+  description = "Políticas de seguridad parametrizadas por ambiente."
+  default = {
+    dev = {
+      allow_ssh_admin            = true
+      allow_rds_from_workstation = true
+      rds_publicly_accessible    = true
+      alb_allowed_cidrs          = ["0.0.0.0/0"]
+    }
+    qa = {
+      allow_ssh_admin            = true
+      allow_rds_from_workstation = true
+      rds_publicly_accessible    = true
+      alb_allowed_cidrs          = ["0.0.0.0/0"]
+    }
+    staging = {
+      allow_ssh_admin            = false
+      allow_rds_from_workstation = false
+      rds_publicly_accessible    = false
+      alb_allowed_cidrs          = ["0.0.0.0/0"]
+    }
+    prod = {
+      allow_ssh_admin            = false
+      allow_rds_from_workstation = false
+      rds_publicly_accessible    = false
+      alb_allowed_cidrs          = ["0.0.0.0/0"]
+    }
+  }
 }

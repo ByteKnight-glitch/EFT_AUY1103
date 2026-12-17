@@ -1,0 +1,7 @@
+# Ejemplo de configuración para el backend remoto S3 (IE 2.3.1).
+# Copiar a backend.hcl, ajustar el nombre del bucket y ejecutar:
+#   terraform init -backend-config=backend.hcl -migrate-state
+
+bucket = "auy1103-terraform-state-ejemplo"
+key    = "eft/terraform.tfstate"
+region = "us-east-1"

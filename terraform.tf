@@ -5,8 +5,16 @@ terraform {
     random = { source = "hashicorp/random", version = "~> 3.0" }
     http   = { source = "hashicorp/http", version = "~> 3.0" }
   }
+
+  # Backend remoto S3 con bloqueo nativo (IE 2.3.1 / IE 2.3.2):
+  # Descomentar y ejecutar `terraform init -backend-config=backend.hcl -migrate-state`
+  # cuando el bucket S3 de estado esté creado en AWS Academy.
+  # backend "s3" {
+  #   use_lockfile = true
+  #   encrypt      = true
+  # }
 }
 
 provider "aws" {
-  region = var.region
+  region = local.selected_region
 }
