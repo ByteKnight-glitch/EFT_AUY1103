@@ -257,42 +257,29 @@ module "alb_backend" {
   tags          = merge(local.common_tags, { Component = "backend-alb" })
 }
 
-# Nuevos objetos incorporados (Ítem I): Bucket S3 de assets con versionado, cifrado y bloqueo público + parámetros SSM
-resource "random_id" "bucket_suffix" {
-  byte_length = 4
+# Nuevos objetos incorporados (Ítem I): Topic SNS de alertas, Alarma CloudWatch para RDS y parámetros SSM
+resource "aws_sns_topic" "alerts" {
+  name = format("%s-alerts", local.base_name)
+  tags = merge(local.common_tags, { Component = "alerts-sns" })
 }
 
-resource "aws_s3_bucket" "app_assets" {
-  bucket        = format("%s-assets-%s", local.base_name, random_id.bucket_suffix.hex)
-  force_destroy = !local.is_prod
-  tags          = merge(local.common_tags, { Component = "app-assets" })
-}
+resource "aws_cloudwatch_metric_alarm" "rds_cpu" {
+  alarm_name          = format("%s-rds-high-cpu", local.base_name)
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 2
+  metric_name         = "CPUUtilization"
+  namespace           = "AWS/RDS"
+  period              = 300
+  statistic           = "Average"
+  threshold           = 80
+  alarm_description   = format("Alarma de CPU alta (>80%%) en RDS para el ambiente %s", local.environment_upper)
+  alarm_actions       = [aws_sns_topic.alerts.arn]
 
-resource "aws_s3_bucket_versioning" "app_assets" {
-  bucket = aws_s3_bucket.app_assets.id
-
-  versioning_configuration {
-    status = "Enabled"
+  dimensions = {
+    DBInstanceIdentifier = aws_db_instance.main.identifier
   }
-}
 
-resource "aws_s3_bucket_server_side_encryption_configuration" "app_assets" {
-  bucket = aws_s3_bucket.app_assets.id
-
-  rule {
-    apply_server_side_encryption_by_default {
-      sse_algorithm = "AES256"
-    }
-  }
-}
-
-resource "aws_s3_bucket_public_access_block" "app_assets" {
-  bucket = aws_s3_bucket.app_assets.id
-
-  block_public_acls       = true
-  block_public_policy     = true
-  ignore_public_acls      = true
-  restrict_public_buckets = true
+  tags = merge(local.common_tags, { Component = "rds-alarm" })
 }
 
 resource "aws_ssm_parameter" "app_config" {
@@ -303,7 +290,7 @@ resource "aws_ssm_parameter" "app_config" {
     db_instance_class = local.db_instance_class
     static_alb_dns    = module.alb_static.dns_name
     backend_alb_dns   = module.alb_backend.dns_name
-    assets_bucket     = aws_s3_bucket.app_assets.id
+    alerts_topic_arn  = aws_sns_topic.alerts.arn
   }
 
   name  = format("/%s/%s", local.base_name, each.key)

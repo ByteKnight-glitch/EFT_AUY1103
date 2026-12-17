@@ -155,14 +155,16 @@ locals {
     }
   } : {}
 
+  alb_policy_rules = {
+    for idx, cidr in local.security_policy.alb_allowed_cidrs :
+    (idx == 0 ? "http" : format("http_policy_%d", idx)) => {
+      port = 80
+      cidr = cidr
+    }
+  }
+
   effective_alb_ingress_rules = merge(
-    {
-      for idx, cidr in local.security_policy.alb_allowed_cidrs :
-      format("http_policy_%d", idx) => {
-        port = 80
-        cidr = cidr
-      }
-    },
-    var.alb_ingress_rules
+    var.alb_ingress_rules,
+    local.alb_policy_rules
   )
 }

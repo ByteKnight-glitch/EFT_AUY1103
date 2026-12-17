@@ -105,13 +105,13 @@ variable "snapshot_restauracion" {
 variable "owner" {
   type        = string
   description = "Integrantes o propietarios del proyecto."
-  default     = "ian rojas, felipe santibanez"
+  default     = "ian rojas"
 }
 
 variable "integrantes" {
   type        = list(string)
   description = "Lista de integrantes del equipo para formatear con title() y join()."
-  default     = ["ian rojas", "felipe santibanez"]
+  default     = ["ian rojas"]
 }
 
 variable "asignatura" {

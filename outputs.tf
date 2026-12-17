@@ -79,14 +79,14 @@ output "security_policy_summary" {
   value       = local.security_policy
 }
 
-output "assets_bucket_name" {
-  description = "Nombre del bucket S3 de assets."
-  value       = aws_s3_bucket.app_assets.id
+output "alerts_topic_arn" {
+  description = "ARN del topic SNS de alertas."
+  value       = aws_sns_topic.alerts.arn
 }
 
-output "assets_bucket_arn" {
-  description = "ARN del bucket S3 de assets."
-  value       = aws_s3_bucket.app_assets.arn
+output "rds_cpu_alarm_name" {
+  description = "Nombre de la alarma CloudWatch para CPU de RDS."
+  value       = aws_cloudwatch_metric_alarm.rds_cpu.alarm_name
 }
 
 output "ssm_parameter_names" {
@@ -137,7 +137,7 @@ output "environment_parameters_summary" {
     data_subnets_created    = var.crear_subred_datos
     nat_gateway             = local.enable_nat_gateway
     audit_logs_enabled      = local.enable_audit_logs
-    assets_bucket           = aws_s3_bucket.app_assets.id
+    alerts_topic_arn        = aws_sns_topic.alerts.arn
     rds_allocated_storage   = aws_db_instance.main.allocated_storage
     rds_multi_az            = aws_db_instance.main.multi_az
     rds_backup_retention    = aws_db_instance.main.backup_retention_period
